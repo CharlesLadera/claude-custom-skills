@@ -16,7 +16,11 @@ Same rules as **end-of-day**, in this order:
 2. **Branch** — else `git branch --show-current`. If it is not `main`/`master` and non-empty, derive the slug from it, dropping a leading `type/` segment: `feat/csv-export` → `csv-export`.
 3. **Prompt** — else ask for a session name, suggesting the topic just worked. Don't proceed without a name.
 
+In **end-of-day**'s vault mode (local mode in a hub with `.obsidian/`), the slug starts with `vault-`: prefix it when the argument lacks it, and suggest `vault-<topic>`.
+
 The note may belong to a different thread than the current branch (a decision made here about another session). Then the argument names that thread.
+
+**Moved session first.** If this session was moved into a ticket worktree (start-ticket's **Session move**), run `ExitWorktree(action: "keep")` before anything below: this skill runs git against the main checkout, which a moved session is refused (**Session move → Confinement**). Re-enter with `EnterWorktree(path: …)` afterwards if ticket work continues.
 
 Resolve where the journal lives the way **end-of-day** step 0 does (start-ticket's **Context home** rule): with `contextBranch` set, `CA="$HUB/docs/custom-agents"` and the hub must be on `contextBranch` (**STOP** if not); in local mode (folder gitignored in the hub), `CA="$HUB/docs/custom-agents"` with no branch check; otherwise `CA="$(pwd)/docs/custom-agents"` — **default mode**.
 

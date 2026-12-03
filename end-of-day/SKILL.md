@@ -1,6 +1,6 @@
 ---
 name: end-of-day
-description: Use when wrapping up a work session — captures a per-session journal keyed to the git branch (under docs/custom-agents/memory/sessions/) and lands it where the repo keeps context — on main via a tiny PR by default, or committed straight to the configured contextBranch (e.g. dev-yourname), or kept local and uncommitted when the folder is gitignored — so it's visible from any branch or worktree. Handles parallel sessions and worktrees without collisions. Each entry carries an explicit next-steps plan and a plain-words "For the daily report" block, because one later session aggregates every journal into the daily report and standup.
+description: Use when wrapping up a work session — captures a per-session journal keyed to the git branch (under docs/custom-agents/memory/sessions/) and lands it where the repo keeps context — on main via a tiny PR by default, or committed straight to the configured contextBranch (e.g. dev-yourname), or kept local and uncommitted when the folder is gitignored (in an Obsidian vault: `vault-` slugs, no push or PR) — so it's visible from any branch or worktree. Handles parallel sessions and worktrees without collisions. Each entry carries an explicit next-steps plan and a plain-words "For the daily report" block, because one later session aggregates every journal into the daily report and standup.
 ---
 
 # End of Day Wrap-Up
@@ -8,11 +8,13 @@ description: Use when wrapping up a work session — captures a per-session jour
 ## Overview
 Ends a **session** cleanly. (1) **Lands the session journal — always, and independent of CI:** by default on `main`, via its own tiny docs-only PR (or directly on `contextBranch` when the repo sets one, or nowhere but this machine in local mode — see below), so your context lands even if the branch's checks are red or you've already signed off. `/start-of-day` then finds it from any branch or worktree. When the session's work is *complete*, it **also** merges the whole branch (auto-merge when checks pass) so the code lands too; when it's mid-work, the code stays on the branch and only the journal goes up. (2) **Captures** the session's progress into its own file `docs/custom-agents/memory/sessions/<slug>.md`. A session is a thread of work — usually one git branch — so parallel sessions each keep their own journal instead of colliding in a single dated file. Git is the source of truth, context is gathered **branch-scoped** so a parallel session's commits can't leak in, and journal landing is **worktree-safe** — it never checks out the default branch where another worktree already has it.
 
-**The journal feeds the daily report.** The user runs `/end-of-day` in many sessions on the same day, then one separate session (yours, or a custom skill) reads **every** journal and writes the daily report and daily standup from them. So each entry must stand on its own for a reader who never saw this conversation: it must say plainly **what comes next** (🎯 Next Session Plan) and carry a ready-to-lift **🗣 For the daily report** block (Step 6). An entry without those two is incomplete.
+**The journal feeds the daily report.** The user runs `/end-of-day` in many sessions on the same day, then one separate session (yours, or a custom skill) reads **every** journal and writes the daily report and standup from them. So each entry must stand on its own for a reader who never saw this conversation: it must say plainly **what comes next** (🎯 Next Session Plan) and carry a ready-to-lift **🗣 For the daily report** block (Step 6). An entry without those two is incomplete.
 
 **When the repo sets `contextBranch`** (start-ticket's config, **Context home** rule), the journal never goes near `main` or the session's branch: it is written in the main checkout and committed + pushed straight to `contextBranch` — no context PR, no cherry-pick. Everything about the *code* (commit, PR, optional merge) is unchanged, except that the code branch must never carry `docs/custom-agents/`.
 
 **In local mode** (no `contextBranch`, folder gitignored — same rule), the journal is written in the main checkout and never committed: no journal commit, no context PR, no cherry-pick. The code flow is unchanged, except that nothing under `docs/custom-agents/` may enter the code commit.
+
+**Vault mode** is local mode in an Obsidian vault (the hub has an `.obsidian/` folder). A vault is a local git repo whose sessions all run on `main` and which is never pushed: its commits are local undo history. So the slug always starts with `vault-`, which keeps journal names from clashing with note names (Obsidian resolves `[[links]]` against every `.md` in the vault, `docs/` included), and nothing is pushed, PR'd or merged. Committing this session's own changes on `main`, with explicit paths, still happens as usual.
 
 Legacy `work-journal-YYYY-MM-DD.md` files are left untouched — `/start-of-day legacy` still reads them.
 
@@ -34,7 +36,9 @@ Legacy `work-journal-YYYY-MM-DD.md` files are left untouched — `/start-of-day 
 ## Steps
 
 ### 0. Resolve the context home
-Apply **start-ticket**'s step 0 config discovery and **Context home** rule — the Step 2 snippet does it. It reads `contextBranch` / `contextRemote` from the config (main checkout's copy first). If `contextBranch` is set: `CA="$HUB/docs/custom-agents"`, and the hub must be on `contextBranch` — the snippet prints **STOP** if not; stop there and tell the user (never switch it). Else, if the folder is gitignored **in the hub** (start-ticket's test, run against `$HUB`, not this worktree), it's **local mode**: `CA="$HUB/docs/custom-agents"`, no branch check. Otherwise `CA="$(pwd)/docs/custom-agents"` and nothing below changes from the default flow.
+**Moved session first.** If this session was moved into a ticket worktree (start-ticket's **Session move**), run `ExitWorktree(action: "keep")` before anything below: this skill runs git against the main checkout, which a moved session is refused (**Session move → Confinement**). Re-enter with `EnterWorktree(path: …)` afterwards if ticket work continues.
+
+Apply **start-ticket**'s step 0 config discovery and **Context home** rule — the Step 2 snippet does it. It reads `contextBranch` / `contextRemote` from the config (main checkout's copy first). If `contextBranch` is set: `CA="$HUB/docs/custom-agents"`, and the hub must be on `contextBranch` — the snippet prints **STOP** if not; stop there and tell the user (never switch it). Else, if the folder is gitignored **in the hub** (start-ticket's test, run against `$HUB`, not this worktree), it's **local mode**: `CA="$HUB/docs/custom-agents"`, no branch check. Otherwise `CA="$(pwd)/docs/custom-agents"` and nothing below changes from the default flow. In local mode, an `.obsidian/` folder in the hub makes it **vault mode** (`vault=yes` in the gather).
 
 ### 1. Resolve the session slug (hybrid: branch default, name override)
 Priority order:
@@ -43,6 +47,8 @@ Priority order:
 3. **Ask** — else (on `main`/`master`, or detached HEAD) the snippet prints `slug=ASK`: ask for a session name in request 2, suggesting a default from the most recent conversation folder or the topic just worked. Don't land without a name.
 
 The user may always override the derived slug. The journal is `$CA/memory/sessions/<slug>.md`.
+
+**Vault mode:** the snippet prefixes `vault-` to an argument slug that lacks it. When it asks, suggest `vault-<topic>`. Vault sessions share `main`, so the gather lists the existing journals: pick a name none of them uses, unless this session continues that same thread. A reused name appends this session to another thread's journal.
 
 ### 2. Gather branch-scoped auto-context (request 1)
 One Bash call. It prints everything requests 2 and 3 need, including the existing journal, so nothing is read again:
@@ -62,7 +68,7 @@ if [ -n "$CTX_BRANCH" ]; then
   MODE=contextBranch; CA="$HUB/docs/custom-agents"
   HUB_ON=$(git -C "$HUB" branch --show-current)
   [ "$HUB_ON" = "$CTX_BRANCH" ] || echo "STOP: main checkout is on '$HUB_ON', not '$CTX_BRANCH'"
-elif git -C "$HUB" check-ignore -q --no-index docs/custom-agents/; then
+elif git -C "$HUB" check-ignore -q --no-index docs/custom-agents/.probe; then   # a path INSIDE, no trailing slash (see start-ticket)
   MODE=local; CA="$HUB/docs/custom-agents"
 else
   MODE=default; CA="$(pwd)/docs/custom-agents"
@@ -72,6 +78,8 @@ fi
 BRANCH=$(git branch --show-current)
 case "$BRANCH" in main|master|"") ;; *) [ -n "$SLUG" ] || SLUG=${BRANCH#*/} ;; esac
 SLUG=$(printf '%s' "$SLUG" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//')
+VAULT=no; [ "$MODE" = local ] && [ -d "$HUB/.obsidian" ] && VAULT=yes   # Obsidian vault: vault- slugs, no push/PR/merge
+[ "$VAULT" = yes ] && [ -n "$SLUG" ] && case "$SLUG" in vault-*) ;; *) SLUG="vault-$SLUG" ;; esac
 J="$CA/memory/sessions/$SLUG.md"
 
 # Default branch NAME (main or master) — reused by every land/PR command
@@ -86,7 +94,10 @@ BASE=$(git merge-base "$BASE_BRANCH" HEAD 2>/dev/null || git merge-base "origin/
 [ "$BASE" = "$(git rev-parse HEAD)" ] && BASE=""   # ON the default branch ⇒ no branch range
 
 echo "== mode=$MODE hub=$HUB ca=$CA context=${CTX_BRANCH:-none}@$CTX_REMOTE"
-echo "== branch=${BRANCH:-DETACHED} default=$BASE_BRANCH slug=${SLUG:-ASK}"
+echo "== branch=${BRANCH:-DETACHED} default=$BASE_BRANCH slug=${SLUG:-ASK} vault=$VAULT"
+if [ -z "$SLUG" ] && [ "$MODE" = local ]; then   # sessions on main share this folder: pick an unused name
+  echo "== existing journals"; ls "$CA/memory/sessions" 2>/dev/null | sed 's/\.md$//'
+fi
 echo "== this session's commits"
 if [ -n "$BASE" ]; then git log --oneline "$BASE"..HEAD
 else                                                # no range: since last_updated, or 7 days
@@ -134,9 +145,9 @@ Decide all of it in request 2; run it in request 3. Open the PR but **don't merg
 1. **Split the uncommitted changes** into **"this session"** vs **"looks unrelated"**. This session's files are the ones under paths it has been editing — cross-check against the gather's "files those commits touched" and the topic just worked. In a shared checkout, the rest likely belongs to a parallel session. **Present the split and confirm it with the user**, together with the commit message.
 2. **Commit this session's changes:** stage only those paths and commit them. **Do not `git add -A`** when unrelated changes are present — name explicit paths.
 3. **Unrelated changes:** do **not** commit or stash them here — that could disrupt the other session. Say in request 2:
-   > These look unrelated to this session: `[list]`. Leave them for their own session to commit on a **separate branch** — I've left them untouched.
+   > These look unrelated to this session: `[list]`. Leave them for their own session to commit on a **separate branch** (in vault mode: on `main`, by that session) — I've left them untouched.
    Only move them (`git stash push -- <paths>` → `git switch -c <other-branch>` → `git stash pop`) if the user explicitly asks.
-4. **On `main`/`master` with commits to land:** there's no branch to PR or merge. Recommend creating one for the session — `git switch -c <slug>` as the chain's first line — and ask in request 2.
+4. **On `main`/`master` with commits to land:** there's no branch to PR or merge. Recommend creating one for the session — `git switch -c <slug>` as the chain's first line — and ask in request 2. **In vault mode, don't:** commits belong on local `main` there, so commit this session's paths on `main` and skip items 5 and 6.
 5. **Push** if the branch has unpushed commits or no upstream (confirm). **With `contextBranch` set or in local mode**, context files are never part of the code commit; if the gather's "context files on the code branch" lists any, warn in request 2 before pushing (they belong on `contextBranch`; a PR carrying them would put the folder back on `<default-branch>`).
 6. **Open (don't merge) the PR** when the gather shows none for this branch (confirm title and body). Its number goes into the journal — the chain fills the `__PR__` placeholder once `gh pr create` returns it. If the branch is already merged into `<default-branch>`, note it — the code's already on `main`, so Step 7 skips the code merge but still lands the journal.
 
@@ -158,8 +169,8 @@ Ask the questions only when the session can't answer them: a fresh session with 
 ### 6. Decide how to land, then write the journal
 Decide two things in request 2 — they drive Step 7 and the journal's `status`:
 
-- **Land decision** — the journal **always** lands (on `main` in Step 7A, on `contextBranch` in Step 7, or — in local mode — nowhere but this machine, done by writing it), CI-independent, so this is only about the **code**: ask **"Is this session's work complete — also merge the whole branch to `main` (auto-merge when checks pass), or keep the code on the branch for now?"** Merging the branch is outward-facing, so **merging = required confirm**. Choose **merge branch** when the work is done; **code stays** when mid-work — unfinished code stays off `main` while the journal still lands.
-- **Status** — hint from the gather's "in `<default-branch>` already?". Propose `done` when you're merging the branch **and** the work is complete (or the branch is already merged/gone); else `active`, or `paused` if setting it down for a while. Propose `waiting` when every pending item waits on someone else's reply or action (an email out to a client, access someone has to grant) and nothing is left for Claude or the user to do until it arrives, apart from following up. A thread that still has work of our own besides the wait stays `active`, with the wait as a blocker. With `waiting`, confirm who it waits on, since when (the day the ask went out, not today when it went out earlier), and an optional follow-up date (when to chase or take the fallback). On a journal that is already `waiting`, the gather's frontmatter shows the stored values: pass only what changes, and the chain keeps the rest. **Confirm** before setting `done` or `waiting`. A `done` session drops off the default `/start-of-day` list (still visible via `/start-of-day all`). A `waiting` session stays on it, in its own group, and a daily-report reader can list it apart from work and blockers.
+- **Land decision** — skipped in vault mode (`MERGE=no`: nothing is pushed or merged there). Otherwise: the journal **always** lands (on `main` in Step 7A, on `contextBranch` in Step 7, or — in local mode — nowhere but this machine, done by writing it), CI-independent, so this is only about the **code**: ask **"Is this session's work complete — also merge the whole branch to `main` (auto-merge when checks pass), or keep the code on the branch for now?"** Merging the branch is outward-facing, so **merging = required confirm**. Choose **merge branch** when the work is done; **code stays** when mid-work — unfinished code stays off `main` while the journal still lands.
+- **Status** — hint from the gather's "in `<default-branch>` already?". Propose `done` when you're merging the branch **and** the work is complete (or the branch is already merged/gone; in vault mode, when the thread is finished); else `active`, or `paused` if setting it down for a while. Propose `waiting` when every pending item waits on someone else's reply or action (an email out to a client, access someone has to grant) and nothing is left for Claude or the user to do until it arrives, apart from following up. A thread that still has work of our own besides the wait stays `active`, with the wait as a blocker. With `waiting`, confirm who it waits on, since when (the day the ask went out, not today when it went out earlier), and an optional follow-up date (when to chase or take the fallback). On a journal that is already `waiting`, the gather's frontmatter shows the stored values: pass only what changes, and the chain keeps the rest. **Confirm** before setting `done` or `waiting`. A `done` session drops off the default `/start-of-day` list (still visible via `/start-of-day all`). A `waiting` session stays on it, in its own group, and a daily-report reader can list it apart from work and blockers.
 
 Then the journal, written by the land chain (request 3) from the gather's printout:
 - **New file** → frontmatter + today's dated entry.
@@ -227,12 +238,12 @@ Where the journal lands depends on the mode:
 ```bash
 # ── Values from request 1 (gather) and request 2 (answers) ──
 MODE=<default|contextBranch|local>; HUB=<hub>; CA=<ca>; CTX_BRANCH=<contextBranch or "">; CTX_REMOTE=<remote>
-BRANCH=<branch>; BASE_BRANCH=<main|master>; SLUG=<slug>; TODAY=$(date +%F)
+BRANCH=<branch>; BASE_BRANCH=<main|master>; SLUG=<slug>; VAULT=<yes|no>; TODAY=$(date +%F)
 J="$CA/memory/sessions/$SLUG.md"; JR="docs/custom-agents/memory/sessions/$SLUG.md"   # JR: relative to a checkout root
 JOURNAL_NEW=<yes|no>                          # the gather printed "(new journal)" ⇒ yes
 CODE_PATHS=(<this session's paths>)          # () when there is nothing to commit
 CODE_MSG='<confirmed commit message>'         # '' = no code commit
-PUSH=<yes|no>
+PUSH=<yes|no>                                 # vault mode: no, and PR_TITLE='' and MERGE=no
 PR=<existing PR number or "">
 PR_TITLE='<confirmed title>'                  # '' = don't open one
 PR_BODY='<confirmed body>'
@@ -332,11 +343,14 @@ if [ "$MERGE" = yes ] && [ -n "$PR" ]; then
 fi
 
 # Advance the local default branch (best-effort), so you see the context now
+if [ "$VAULT" = yes ]; then :                 # never pushed: origin has nothing newer
+else
 git fetch -q origin
 if [ "$BRANCH" = "$BASE_BRANCH" ]; then
   git merge -q --ff-only "origin/$BASE_BRANCH" || echo "local $BASE_BRANCH not fast-forwarded — pull it yourself"
 else
   git fetch -q origin "$BASE_BRANCH:$BASE_BRANCH" 2>/dev/null || true   # no-op when it's checked out in another worktree
+fi
 fi
 ```
 - **Auto-merge unavailable** (repo setting off / no branch protection) → the chain prints the PR's checks. Merge now **only if** they show green or "no checks found" **and** the PR isn't conflicting → `gh pr merge <PR> --merge`. That one extra request is allowed.
@@ -345,4 +359,4 @@ fi
 7A already put the journal on `main`, so the branch carries an identical journal commit; whenever the branch merges (now or a later session) git reconciles it cleanly — no duplication. (With `contextBranch`, in local mode, or run from the default branch, the current branch carries no journal commit at all.) If the local default branch is checked out in another worktree, the last lines do nothing — the next `/start-of-day` fetch reconciles it, and an auto-merge that completes after you've signed off lands the same way.
 
 ### 8. Report (request 4 — text only)
-From the chain's output, no further calls. Report: session file path, resolved `status`, the branch's push state and PR URL, where the journal landed — the **context PR** on `main`, the commit sha pushed to `contextBranch`, or "local only, not committed" — and whether the **code** is merging (whole-branch auto-merge) or staying on the branch for later. If any changes were left untouched as unrelated, list them with the reminder to branch them separately. If `status: done`, note it drops off the default `/start-of-day` list. If `status: waiting`, name who it waits on and the follow-up date. End with the entry's **🎯 Next Session Plan** and **🗣 For the daily report** lines quoted back, so the user can confirm what the daily-report session will pick up.
+From the chain's output, no further calls. Report: session file path, resolved `status`, the branch's push state and PR URL, where the journal landed — the **context PR** on `main`, the commit sha pushed to `contextBranch`, or "local only, not committed" — and whether the **code** is merging (whole-branch auto-merge) or staying on the branch for later (in vault mode, instead: the local commit sha, or "no commit"). If any changes were left untouched as unrelated, list them with the reminder to branch them separately. If `status: done`, note it drops off the default `/start-of-day` list. If `status: waiting`, name who it waits on and the follow-up date. End with the entry's **🎯 Next Session Plan** and **🗣 For the daily report** lines quoted back, so the user can confirm what the daily-report session will pick up.

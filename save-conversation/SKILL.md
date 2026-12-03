@@ -9,6 +9,8 @@ You are saving the current conversation to a structured folder for future refere
 
 ## Base Path
 
+**Moved session first.** If this session was moved into a ticket worktree (start-ticket's **Session move**), run `ExitWorktree(action: "keep")` before anything below: this skill runs git against the main checkout, which a moved session is refused (**Session move → Confinement**). Re-enter with `EnterWorktree(path: …)` afterwards if ticket work continues.
+
 All conversation folders are saved under a `docs/custom-agents/conversations/` directory. Where that directory lives depends on the repo's config — apply **start-ticket**'s config discovery and **Context home** rule:
 
 ```bash

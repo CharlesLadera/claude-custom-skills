@@ -13,13 +13,13 @@ Project-agnostic: conventions come from **start-ticket**'s config (its **integra
 ## Steps
 
 ### 0. Resolve and guard
-Read the config the way **start-ticket** step 0 does (main checkout's copy first): `baseBranch`, `branchFrom`, `integrationBranch`, `contextBranch`, `worktreeDir`, `buildCommand`. Pick the integration worktree `IW` the way **finish-ticket** step 4 does: with `contextBranch` set it is `$HUB/<worktreeDir>/<integrationBranch>`, otherwise the hub with `<integrationBranch>` checked out.
+Read the config the way **start-ticket** step 0 does (main checkout's copy first): `baseBranch`, `branchFrom`, `integrationBranch`, `contextBranch`, `worktreeDir`, `setupCommand`, `buildCommand`. Pick the integration worktree `IW` the way **finish-ticket** step 4 does: with `contextBranch` set it is `$HUB/<worktreeDir>/<integrationBranch>`, otherwise the hub with `<integrationBranch>` checked out.
 
 STOP and tell the user when:
 - `integrationBranch` is unset;
 - it equals `contextBranch`, `baseBranch` or `branchFrom` — a rebuild would erase context history or a shared branch;
 - `git -C "$IW" status --porcelain` prints anything — ask what to do with it, never stash or discard it;
-- another session is working in `IW`; ask before touching it.
+- another session works in `IW` (start-ticket's **Sibling check**).
 
 ### 1. Show what only the integration branch carries
 ```bash
