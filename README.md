@@ -22,7 +22,7 @@ Everything else here is a `SKILL.md` of instructions with no code and no test su
 | [Session journaling](#session-journaling) | Skills that capture and restore work context across sessions |
 | [Conversation capture](#conversation-capture) | Archive a whole conversation to a structured folder |
 | [Ticket workflow](#ticket-workflow-worktree-per-ticket) | A worktree-per-ticket development lifecycle, from kickoff to PR |
-| [Environment upkeep](#environment-upkeep) | Keep the Claude Code prompt lean — rank plugins by always-on token cost against real usage |
+| [Environment upkeep](#environment-upkeep) | Keep the Claude Code prompt lean — rank plugins by always-on token cost against real usage — and find Docker stacks and dev processes left running unused |
 | [Disk cleanup](#disk-cleanup) | Scan the whole machine for reclaimable storage and remove only what you approve, item by item |
 | [Email](#email) | Organize a Gmail mailbox into one label convention through the gws CLI, changing only what you approve |
 | [Notes](#notes) | Keep an Obsidian vault organized and its links intact — search, file, link, move, rename, lint |
@@ -84,6 +84,12 @@ Keeping the Claude Code environment itself lean, so context goes to your work in
 Every enabled plugin's skill descriptions and every MCP server's tool names ride in the system prompt on **every request**. `context-audit` joins per-plugin cost (`claude plugin details`) with real usage — both machine-wide counts and per-repo counts derived from session transcripts — and separates four verdicts: `keep`, `CUT` (dead everywhere), `SCOPE` (unused here but busy elsewhere, so a global disable would break another project), and `SHARED` (enabled in a committed `settings.json`, so cutting it would change teammates' setups).
 
 On the machine it was built for, it took the baseline from 51,590 to 6,495 tokens.
+
+| Skill | Description |
+|---|---|
+| [`idle-sweep`](./idle-sweep/SKILL.md) | Find idle Supabase and compose stacks, orphaned dev process trees, leftover containers, images, volumes and networks, and idle Homebrew services, then stop only what you approve (macOS) |
+
+Things keep running after the work that needed them is done: a local Supabase stack for a repo nobody has open, a dev server whose Claude session crashed, a database service from last month. `scripts/scan.py` decides what is idle from the Claude Code session registry and the processes running in each repo: a stack whose repo has no live session and no dev process is `idle`, a dev process tree whose parent exited is `orphan`. It runs only an allowlisted set of read-only commands, and `tests/test_safety.py` fails the suite if it, or the hook, gains a kill, a delete, a write or another way to run a process. Stopping happens only in `SKILL.md`, per item, after you approve it, and a named volume that holds data needs its own confirmation. An optional SessionStart hook runs the same scan and prints one line when something is idle.
 
 ### Disk cleanup
 
@@ -174,6 +180,7 @@ Or in one step inside a session (Claude Code 2.1.275+):
 |---|---|
 | `context-audit` | `context-audit` |
 | `disk-cleanup` | `disk-cleanup` |
+| `idle-sweep` | `idle-sweep` |
 | `gmail-organize` | `gmail-organize` |
 | `obsidian-vault` | `obsidian-vault` |
 | `dev-workflow` | `start-of-day`, `end-of-day`, `side-note`, `save-conversation`, `daily-report`, `start-ticket`, `resume-ticket`, `finish-ticket`, `ticket-status`, `rebuild-integration` |
@@ -209,13 +216,14 @@ To take just one skill, link only that directory:
 ln -sfn ~/claude-custom-skills/disk-cleanup ~/.claude/skills/disk-cleanup
 ```
 
-The skills in `dev-workflow` — the journaling trio, the ticket family, `save-conversation` and `daily-report` — read files the others write and follow `start-ticket`'s **Context home** rule, so link them together. `context-audit`, `disk-cleanup`, `gmail-organize`, `obsidian-vault`, `transcribe-video` and `gov-job-finder` stand alone.
+The skills in `dev-workflow` — the journaling trio, the ticket family, `save-conversation` and `daily-report` — read files the others write and follow `start-ticket`'s **Context home** rule, so link them together. `context-audit`, `disk-cleanup`, `idle-sweep`, `gmail-organize`, `obsidian-vault`, `transcribe-video` and `gov-job-finder` stand alone.
 
 ### Requirements
 
 | Skill | Needs on `PATH` |
 |---|---|
 | `context-audit` | `python3`, the `claude` CLI |
+| `idle-sweep` | macOS, `python3`. Docker and Homebrew are optional: the scan covers what is installed |
 | `disk-cleanup` | `python3` (`python` on Windows). macOS and Windows are vetted; Linux gets a small, conservative starter manifest. On Windows the skill runs approved package-manager commands only and hands every other removal to you |
 | `gmail-organize` | `python3`, `gws` (`npm install -g @googleworkspace/cli`, then `gws auth login`) |
 | `obsidian-vault` | `python3` (`python` on Windows), `git`. The vault must be the root of its own git repo: every approved batch is a local commit |
@@ -304,6 +312,7 @@ claude-custom-skills/
 ├── rebuild-integration/
 ├── daily-report/         # standup prep from tickets + email
 ├── disk-cleanup/         # reclaimable-storage scan (+ scripts/, tests/)
+├── idle-sweep/           # idle Docker stacks and orphaned dev processes (+ scripts/, hooks/, tests/)
 ├── gmail-organize/       # Gmail label convention via gws (+ scripts/, apply/, tests/)
 ├── obsidian-vault/       # link-safe Obsidian vault upkeep (+ lib/, scripts/, apply/, tests/)
 ├── context-audit/        # plugin/MCP token-cost audit (+ scripts/audit.py)

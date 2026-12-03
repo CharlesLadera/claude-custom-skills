@@ -4,7 +4,7 @@
     "name": "Charles Ladera",
     "url": "https://github.com/CharlesLadera"
   },
-  "description": "Claude Code skills: plugin token-cost audit, approval-gated disk cleanup, Gmail organization and link-safe Obsidian vault upkeep, and a session-journal + worktree-per-ticket workflow.",
+  "description": "Claude Code skills: plugin token-cost audit, approval-gated disk cleanup and idle Docker/process sweep, Gmail organization and link-safe Obsidian vault upkeep, and a session-journal + worktree-per-ticket workflow.",
   "plugins": [
     {
       "name": "context-audit",
@@ -29,6 +29,14 @@
       "description": "Migrate a Gmail mailbox to one label convention, sort the backlog and install filters through the gws CLI, one approved batch at a time, with undo.",
       "category": "productivity",
       "tags": ["gmail", "email", "labels", "gws"]
+    },
+    {
+      "name": "idle-sweep",
+      "source": "./idle-sweep",
+      "version": "1.3.0",
+      "description": "Find idle Docker stacks, orphaned dev processes, leftover containers and idle Homebrew services on macOS, and stop only what you approve. The scanner cannot stop anything.",
+      "category": "productivity",
+      "tags": ["docker", "processes", "memory", "macos"]
     },
     {
       "name": "obsidian-vault",
