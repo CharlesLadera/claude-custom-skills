@@ -169,7 +169,7 @@ Ask the questions only when the session can't answer them: a fresh session with 
 ### 6. Decide how to land, then write the journal
 Decide two things in request 2 — they drive Step 7 and the journal's `status`:
 
-- **Land decision** — skipped in vault mode (`MERGE=no`: nothing is pushed or merged there). Otherwise: the journal **always** lands (on `main` in Step 7A, on `contextBranch` in Step 7, or — in local mode — nowhere but this machine, done by writing it), CI-independent, so this is only about the **code**: ask **"Is this session's work complete — also merge the whole branch to `main` (auto-merge when checks pass), or keep the code on the branch for now?"** Merging the branch is outward-facing, so **merging = required confirm**. Choose **merge branch** when the work is done; **code stays** when mid-work — unfinished code stays off `main` while the journal still lands.
+- **Land decision** — skipped in vault mode (`MERGE=no`: nothing is pushed or merged there). Otherwise: the journal **always** lands (on `main` in Step 7A, on `contextBranch` in Step 7, or — in local mode — nowhere but this machine, done by writing it), CI-independent, so this is only about the **code**: ask **"Is this session's work complete — also merge the whole branch to `main` (auto-merge when checks pass), or keep the code on the branch for now?"** Merging the branch is outward-facing, so **merging = required confirm**. If the branch's PR is a draft (finish-ticket opens them that way), merging means marking it ready first, which starts CI that skips drafts: say so in the question. Choose **merge branch** when the work is done; **code stays** when mid-work — unfinished code stays off `main` while the journal still lands.
 - **Status** — hint from the gather's "in `<default-branch>` already?". Propose `done` when you're merging the branch **and** the work is complete (or the branch is already merged/gone; in vault mode, when the thread is finished); else `active`, or `paused` if setting it down for a while. Propose `waiting` when every pending item waits on someone else's reply or action (an email out to a client, access someone has to grant) and nothing is left for Claude or the user to do until it arrives, apart from following up. A thread that still has work of our own besides the wait stays `active`, with the wait as a blocker. With `waiting`, confirm who it waits on, since when (the day the ask went out, not today when it went out earlier), and an optional follow-up date (when to chase or take the fallback). On a journal that is already `waiting`, the gather's frontmatter shows the stored values: pass only what changes, and the chain keeps the rest. **Confirm** before setting `done` or `waiting`. A `done` session drops off the default `/start-of-day` list (still visible via `/start-of-day all`). A `waiting` session stays on it, in its own group, and a daily-report reader can list it apart from work and blockers.
 
 Then the journal, written by the land chain (request 3) from the gather's printout:
@@ -339,6 +339,18 @@ esac
 
 # 7B — also merge the code branch (only when Step 6 chose "merge branch")
 if [ "$MERGE" = yes ] && [ -n "$PR" ]; then
+  # finish-ticket opens PRs as drafts, and GitHub won't merge a draft: mark it ready first
+  if [ "$(gh pr view "$PR" --json isDraft -q .isDraft)" = true ]; then
+    # CI that skips drafts still records a (skipped) run for the last draft push. If that
+    # run lands after `ready`, a skipped required check counts as passing and --auto can
+    # merge before the real run. So wait (up to ~60 s) until the head commit's run is listed.
+    HEAD_SHA=$(gh pr view "$PR" --json headRefOid -q .headRefOid)
+    for _ in $(seq 20); do   # ~3 s per pass: gh call + sleep
+      [ -n "$(gh run list --commit "$HEAD_SHA" --limit 1 --json databaseId -q '.[0].databaseId')" ] && break
+      sleep 2
+    done
+    gh pr ready "$PR" || fail "7B mark draft PR $PR ready"
+  fi
   gh pr merge "$PR" --auto --merge || { gh pr checks "$PR"; echo "AUTO-MERGE UNAVAILABLE — see 7B"; }
 fi
 
@@ -353,6 +365,7 @@ else
 fi
 fi
 ```
+- **Draft PR marked ready** → a repo with no workflows lists no run, so the wait above just times out and goes on. Before reporting the code as merging, check that the newest run of each required check on the head commit is a real run, not `skipped` (`gh api repos/<owner>/<repo>/commits/<sha>/check-runs`); if only a skip is there, say the merge is waiting on the real run.
 - **Auto-merge unavailable** (repo setting off / no branch protection) → the chain prints the PR's checks. Merge now **only if** they show green or "no checks found" **and** the PR isn't conflicting → `gh pr merge <PR> --merge`. That one extra request is allowed.
 - **Checks red or PR conflicts** → don't force it; tell the user. The journal already landed (7A, `contextBranch`, or written locally), so context is safe — the code merges later from its still-open PR.
 

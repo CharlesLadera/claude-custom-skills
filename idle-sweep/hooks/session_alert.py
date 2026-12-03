@@ -74,9 +74,11 @@ def summarize(report):
     procs = [i for i in alert if i["kind"] == "process"]
     # Names go into the session's context, so only names that pass the scanner's check
     # are shown; any other one is counted but never echoed.
-    other_all = [i["name"] for i in alert if not i["kind"].endswith("-stack")
-                 and i["kind"] != "process"]
-    other = [n for n in other_all if safe_name(n)]
+    other_items = [i for i in alert if not i["kind"].endswith("-stack")
+                   and i["kind"] != "process"]
+    other_all = [i["name"] for i in other_items]
+    # "app" names are fixed strings the scanner writes ("Docker Desktop"), never labels.
+    other = [i["name"] for i in other_items if i["kind"] == "app" or safe_name(i["name"])]
     hidden = len(other_all) - len(other)
     if stacks:
         shown = [n for n in stacks if safe_name(n)]
@@ -106,6 +108,9 @@ def sweep(scan, cfg):
     now = time.time()
     if now - state.get("scanned_at", 0) < MIN_SCAN_MINUTES * 60:
         return
+    # Claim the slot before scanning: a scan killed at the hook timeout must still
+    # throttle the next session, or every session start pays for a scan that never ends.
+    save_state(dict(state, scanned_at=now))
     report = scan.build_report(scan.collect(cfg, with_stats=False), cfg)
     message, ids = summarize(report)
     cooldown = cfg.get("alert_cooldown_hours", 12) * 3600

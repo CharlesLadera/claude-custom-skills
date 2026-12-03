@@ -78,6 +78,13 @@ def safe_name(name):
     return isinstance(name, str) and bool(SAFE_NAME.match(name))
 
 
+def safe_dir(path):
+    """A label claiming to be a folder counts only if it is an existing absolute folder
+    with no control characters, so free text can't pose as a repo path in the table."""
+    return (isinstance(path, str) and os.path.isabs(path) and path.isprintable()
+            and os.path.isdir(path))
+
+
 STATUS_ORDER = ["idle", "orphan", "leftover", "review", "kept", "in_use"]
 
 # Processes worth judging: runtimes, package-manager runners, test runners, dev servers
@@ -753,6 +760,8 @@ def docker_items(docker, snap, now, min_age, root_of, project_state):
             continue
         workdir = next((l.get("com.docker.compose.project.working_dir") for _, _, l in members
                         if l.get("com.docker.compose.project.working_dir")), None)
+        if not safe_dir(workdir):
+            workdir = None  # free-text label: only a real folder may reach the table
         folders = snap["supabase_projects"].get(supabase_id) if supabase_id else workdir
         folders = [folders] if isinstance(folders, str) else list(folders or [])
         roots = list(dict.fromkeys(root_of(f) or f for f in folders))
@@ -840,6 +849,8 @@ def docker_items(docker, snap, now, min_age, root_of, project_state):
         else:
             owner = labels.get("com.supabase.cli.project") or labels.get(
                 "com.docker.compose.project")
+            if owner and not safe_name(owner):
+                owner = "(label withheld: not a valid project name)"
             items.append(make_item(
                 "volume", name, "review",
                 "named volume, holds data%s; no container uses it"

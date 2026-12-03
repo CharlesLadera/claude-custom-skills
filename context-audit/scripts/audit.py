@@ -394,7 +394,7 @@ def probe_repo(repo, timeout=300):
            "--no-session-persistence", "--max-turns", "1"]
     try:
         p = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=timeout)
-    except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+    except (subprocess.TimeoutExpired, OSError) as e:  # OSError: missing claude, bad cwd
         row["error"] = str(e)
         return row
     for line in p.stdout.splitlines():
@@ -407,7 +407,7 @@ def probe_repo(repo, timeout=300):
             row["tools"] = len(ev.get("tools") or [])
             row["mcp"] = len(servers)
             row["skills"] = len(ev.get("skills") or [])
-            row["pending"] = [s.get("name") for s in servers if s.get("status") == "pending"]
+            row["pending"] = [s.get("name") or "?" for s in servers if s.get("status") == "pending"]
         elif ev.get("type") == "assistant" and row["tokens"] is None:
             u = (ev.get("message") or {}).get("usage") or {}
             row["tokens"] = (u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
