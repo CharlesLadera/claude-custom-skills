@@ -17,6 +17,7 @@ Fails open: any error exits 0 with no output.
 """
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -28,6 +29,13 @@ CACHE_DIR = Path.home() / ".cache" / "idle-sweep"
 STATE_FILE = CACHE_DIR / "alert-state.json"
 MIN_SCAN_MINUTES = 10
 ALERT_STATUSES = ("idle", "orphan")
+# Same rule as scan.SAFE_NAME, kept here too so the hook's own output stays safe even if
+# a scanner change lets a label through: names reach the session's context.
+SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def safe_name(name):
+    return isinstance(name, str) and bool(SAFE_NAME.match(name))
 
 
 def load_state():
@@ -64,16 +72,24 @@ def summarize(report):
     parts = []
     stacks = [i["name"] for i in alert if i["kind"].endswith("-stack")]
     procs = [i for i in alert if i["kind"] == "process"]
-    other = [i["name"] for i in alert if not i["kind"].endswith("-stack")
-             and i["kind"] != "process"]
+    # Names go into the session's context, so only names that pass the scanner's check
+    # are shown; any other one is counted but never echoed.
+    other_all = [i["name"] for i in alert if not i["kind"].endswith("-stack")
+                 and i["kind"] != "process"]
+    other = [n for n in other_all if safe_name(n)]
+    hidden = len(other_all) - len(other)
     if stacks:
-        parts.append("%d idle Docker stack%s (%s)"
-                     % (len(stacks), "" if len(stacks) == 1 else "s", ", ".join(stacks)))
+        shown = [n for n in stacks if safe_name(n)]
+        parts.append("%d idle Docker stack%s%s"
+                     % (len(stacks), "" if len(stacks) == 1 else "s",
+                        " (%s)" % ", ".join(shown) if shown else ""))
     if procs:
         parts.append("%d orphaned process group%s"
                      % (len(procs), "" if len(procs) == 1 else "s"))
     if other:
         parts.append(", ".join(other) + " idle")
+    if hidden:
+        parts.append("%d other idle item%s" % (hidden, "" if hidden == 1 else "s"))
     mem = report.get("idle_orphan_mem_mb") or 0
     line = "idle-sweep: " + "; ".join(parts)
     if mem >= 1:

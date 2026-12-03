@@ -16,6 +16,7 @@ project) has a live Claude session, or a dev process a person started. Everythin
 is classified as idle, orphan, leftover or review. See SKILL.md for what each means.
 """
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -64,6 +65,18 @@ DEFAULT_CONFIG = {
     # /, $HOME and dev_roots (and their ancestors), so no session masks a whole tree.
     "shared_roots": [],
 }
+
+# Names that reach the table, the hook's session context and the stop commands. Compose and
+# Supabase project names come from container labels, which `docker run --label` can set to
+# any text, including instructions aimed at the reader or shell metacharacters. Docker's own
+# rule for project names is ^[a-z0-9][a-z0-9_-]*$; this also allows the upper case and dots
+# container names may use. A label that fails is never shown or proposed.
+SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def safe_name(name):
+    return isinstance(name, str) and bool(SAFE_NAME.match(name))
+
 
 STATUS_ORDER = ["idle", "orphan", "leftover", "review", "kept", "in_use"]
 
@@ -728,6 +741,16 @@ def docker_items(docker, snap, now, min_age, root_of, project_state):
 
         supabase_id = next((l.get("com.supabase.cli.project") for _, _, l in members
                             if l.get("com.supabase.cli.project")), None)
+        if not safe_name(project) or (supabase_id is not None and not safe_name(supabase_id)):
+            # Never echo the raw label: stand in a stable hash so the keep list and the
+            # alert cooldown still work, and propose nothing.
+            digest = hashlib.sha256(("%s|%s" % (project, supabase_id)).encode()).hexdigest()[:8]
+            items.append(make_item(
+                "compose-stack", "unsafe-name-" + digest, "review",
+                "project label is not a valid Docker project name, so it is not shown "
+                "or proposed; inspect these containers by hand",
+                containers=[n for n, _, _ in members if safe_name(n)]))
+            continue
         workdir = next((l.get("com.docker.compose.project.working_dir") for _, _, l in members
                         if l.get("com.docker.compose.project.working_dir")), None)
         folders = snap["supabase_projects"].get(supabase_id) if supabase_id else workdir
