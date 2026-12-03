@@ -65,13 +65,13 @@ A lifecycle for working multiple tickets in parallel, each in its own git worktr
 
 | Skill | Run from | Description |
 |---|---|---|
-| [`start-ticket`](./start-ticket/SKILL.md) | main checkout | Provision a worktree on a fresh branch, scaffold the ticket task file, set the tracker to In Progress |
+| [`start-ticket`](./start-ticket/SKILL.md) | main checkout | Check in with sibling sessions, provision a worktree on a fresh branch, scaffold the ticket task file, set the tracker to In Progress, then move the session into the worktree |
 | [`resume-ticket`](./resume-ticket/SKILL.md) | the worktree | Re-read the ticket file, recap done-vs-pending, launch the dev server |
-| [`finish-ticket`](./finish-ticket/SKILL.md) | the worktree | Build, review, open a PR to the base branch, optionally integrate into a test-bed branch, close out |
+| [`finish-ticket`](./finish-ticket/SKILL.md) | the worktree | Build, review, open a draft PR to the base branch, optionally integrate into a test-bed branch, close out |
 | [`ticket-status`](./ticket-status/SKILL.md) | anywhere | Dashboard of all worktrees — ticket, branch, PR, integration status, dev server, integration drift |
 | [`rebuild-integration`](./rebuild-integration/SKILL.md) | anywhere | Reset the integration branch to the base and re-merge the open ticket branches when it has drifted |
 
-The flow: `start-ticket` → work in the worktree (with `resume-ticket` to re-enter after a break) → `finish-ticket` → repeat. `ticket-status` gives an at-a-glance view of everything in flight, and says when the integration branch needs a `rebuild-integration`.
+The flow: `start-ticket` → work in the worktree (with `resume-ticket` to re-enter after a break) → `finish-ticket` → repeat. `start-ticket` moves the running session into the new worktree with Claude Code's `EnterWorktree` tool, so there is no second terminal to open; where that tool isn't available it prints the `cd` instead. Before creating anything it asks the other Claude sessions working in the same repo what they're on (`ListAgents` + `SendMessage`) and records who owns what in the task file, so two sessions don't edit the same area or deploy over each other. `ticket-status` gives an at-a-glance view of everything in flight, and says when the integration branch needs a `rebuild-integration`.
 
 ### Environment upkeep
 
@@ -147,9 +147,9 @@ Runs on demand — "find gov jobs" or `/gov-job-finder`. Takes `region=` (asked 
 
 ## Statusline
 
-A custom Claude Code status line that surfaces model, effort level, context-window usage, daily/weekly rate limits with reset countdowns, session duration, git branch, and cost:
+A custom Claude Code status line that surfaces model, effort level, context-window usage, cache tokens, daily/weekly rate limits with reset countdowns, working / engaged / away time, git branch, cost, and the session's name (the address other sessions message it by) and ID:
 
-`🟢 Claude Sonnet 4.6 ● high  |  🧠 Context ▓▓░░░░ 32% (45,123 tokens)  |  Daily ▓░░░░░ 12% → 4h23m  |  ...`
+`🟢 Claude Sonnet 4.6 ● high  |  🧠 Context ●●○○○○ 32% (45,123 tokens)  |  Daily ●○○○○○ 12% → 4h23m  |  ...  |  ⚙ 9m  👤 3m  💤 2m  |  📨 my-app-d8 (id 1a2b3c4d)`
 
 See [`statusline/README.md`](./statusline/README.md) for setup instructions.
 
@@ -267,7 +267,8 @@ The ticket-workflow skills work in any repo. They detect sensible defaults and a
   "taskFilesDir": "docs/custom-agents/tasks",
   "project": "web",
   "devCommand": "pnpm dev",
-  "buildCommand": "pnpm build"
+  "buildCommand": "pnpm build",
+  "setupCommand": null
 }
 ```
 
@@ -277,12 +278,13 @@ Every skill looks for this file in the **main checkout** first, then the current
 - **baseBranch** — the PR target (e.g. `main`, `staging`, `develop`).
 - **integrationBranch** — optional personal test-bed branch that all in-flight work is merged into for combined testing; leave `null` to disable that step. It is disposable: never branch from it or commit to it directly, and `rebuild-integration` resets it when it drifts. With `contextBranch` set it must be a different branch and lives in its own worktree, `<worktreeDir>/<integrationBranch>`.
 - **contextBranch** / **contextRemote** — optional. When set (e.g. `"dev-yourname"`), all of `docs/custom-agents/` — journals, conversations, task files, standups, this config — lives only on that branch, in the main checkout. Every skill writes there and commits + pushes straight to it (explicit paths, `add -f`, no PR); nothing under `docs/custom-agents/` goes to the base branch or a feature branch. The main checkout must stay on this branch; the skills stop rather than switch it. Leave `null` for the default per-checkout behavior.
-  - **Local mode** — leave `contextBranch` `null` and gitignore `docs/custom-agents/` (or a parent like `docs/`). The folder then lives only in the main checkout and is never committed, pushed or PR'd. Use it for a public repo whose journals must stay private. There is no backup, so back the folder up yourself.
+  - **Local mode** — leave `contextBranch` `null` and gitignore `docs/custom-agents/` (or a parent like `docs/`). The folder then lives only in the main checkout and is never committed, pushed or PR'd. Use it for a public repo whose journals must stay private. There is no backup, so back the folder up yourself. In an Obsidian vault (the main checkout has `.obsidian/`), `end-of-day` runs local mode as **vault mode**: journal slugs start with `vault-` so they never clash with note names, and nothing is pushed or PR'd.
 - **tracker** — `linear`, `github`, `jira` (with `trackerSite` and `trackerProject`), or `none`.
 - **reviewSkills** — optional stack skills `finish-ticket` runs after `/code-review`, each only on the changed files it covers: `[{ "skill": "vercel-react-best-practices", "paths": ["web/**/*.tsx"] }]`. An entry can add `"imports": ["@tanstack/react-query"]` to match library code wherever it lives.
 - **branchPrefix** — optional namespace for branch names (e.g. `yourname/`).
 - **project** — the app/sub-project a ticket belongs to. It is a folder under `taskFilesDir`, so task files live at `<taskFilesDir>/<project>/<in-progress|complete>/<ticket-id>-<slug>.md`. Every ticket skill reads this key; leave it unset and each one guesses a different folder.
 - **devCommand** / **buildCommand** — for a monorepo these may be filter templates like `pnpm --filter <pkg> dev`.
+- **setupCommand** — optional command run inside each new worktree to make it runnable (link env files from the main checkout, install dependencies). `resume-ticket` runs it too, so it must be safe to re-run.
 
 ## Repo layout
 
@@ -303,6 +305,7 @@ claude-custom-skills/
 ├── daily-report/         # standup prep from tickets + email
 ├── disk-cleanup/         # reclaimable-storage scan (+ scripts/, tests/)
 ├── gmail-organize/       # Gmail label convention via gws (+ scripts/, apply/, tests/)
+├── obsidian-vault/       # link-safe Obsidian vault upkeep (+ lib/, scripts/, apply/, tests/)
 ├── context-audit/        # plugin/MCP token-cost audit (+ scripts/audit.py)
 ├── transcribe-video/     # local Whisper transcription
 ├── gov-job-finder/       # PH government job scraper (any region)
