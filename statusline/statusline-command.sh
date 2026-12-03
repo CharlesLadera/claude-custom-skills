@@ -47,6 +47,12 @@ format_countdown() {
     echo "now"
     return
   fi
+  format_dur "$secs"
+}
+
+# Format seconds as a duration (e.g. "0m", "45m", "1h32m", "2d3h")
+format_dur() {
+  secs="$1"
   days=$(( secs / 86400 ))
   hrs=$(( (secs % 86400) / 3600 ))
   mins=$(( (secs % 3600) / 60 ))
@@ -90,38 +96,7 @@ format_short() {
 
 now=$(date +%s)
 
-# ── Session duration ─────────────────────────────────────────────────────────
 session_id=$(echo "$input" | jq -r '.session_id // empty')
-if [ -n "$session_id" ]; then
-  SESSION_FILE="${TMPDIR:-/tmp}/claude_session_${session_id}"
-else
-  SESSION_FILE="${TMPDIR:-/tmp}/claude_session_start"
-fi
-
-if [ -f "$SESSION_FILE" ]; then
-  session_start=$(cat "$SESSION_FILE" 2>/dev/null)
-  # Only digits reach $(( )): arithmetic expansion would run a planted $(...).
-  case "$session_start" in *[!0-9]*) session_start="" ;; esac
-  if [ -n "$session_start" ]; then
-    age=$(( now - session_start ))
-  else
-    echo "$now" > "$SESSION_FILE"
-    session_start="$now"
-    age=0
-  fi
-else
-  echo "$now" > "$SESSION_FILE"
-  session_start="$now"
-  age=0
-fi
-
-elapsed_hrs=$(( age / 3600 ))
-elapsed_mins=$(( (age % 3600) / 60 ))
-if [ "$elapsed_hrs" -gt 0 ]; then
-  duration_str=$(printf "%dh%dm" "$elapsed_hrs" "$elapsed_mins")
-else
-  duration_str=$(printf "%dm" "$elapsed_mins")
-fi
 
 # ── Model ────────────────────────────────────────────────────────────────────
 model=$(echo "$input" | jq -r '.model.display_name // "Claude"')
@@ -249,6 +224,89 @@ if [ -n "$last_read" ] || [ -n "$sum_read" ]; then
   cache_str="${read_part}  ${write_part}"
 fi
 
+# ── Working / engaged / away time ────────────────────────────────────────────
+# Three buckets built from transcript timestamps:
+#   ⚙ Claude working: from a prompt (human or peer) to the end of its turn
+#     (a system turn_duration line, or an interrupt). A gap inside a turn longer
+#     than 15 min (e.g. a permission prompt left unanswered) counts as away.
+#   👤 you engaged: the first 5 min of each wait between turns.
+#   💤 away: the rest of each wait.
+# The wait in progress is counted at the next transcript line, which is also
+# when the status line next refreshes. Scanned incrementally like the token
+# totals; state is kept in $TMPDIR/claude_time_<session_id>.
+time_str=""
+if [ -n "$session_id" ] && [ -f "$transcript" ]; then
+  TIME_FILE="${TMPDIR:-/tmp}/claude_time_${session_id}"
+  t_off=0; t_prev=0; t_busy=0; t_run=0; t_work=0; t_eng=0; t_away=0
+  if [ -f "$TIME_FILE" ]; then
+    read -r t_off t_prev t_busy t_run t_work t_eng t_away < "$TIME_FILE"
+    # Only digits reach $(( )): arithmetic expansion would run a planted $(...).
+    case "${t_off}x${t_prev}x${t_busy}x${t_run}x${t_work}x${t_eng}x${t_away}" in
+      *[!0-9x]*|x*|*xx*|*x) t_off=0; t_prev=0; t_busy=0; t_run=0; t_work=0; t_eng=0; t_away=0 ;;
+    esac
+  fi
+  t_size=$(wc -c < "$transcript" | tr -d ' ')
+  if [ "$t_size" -lt "$t_off" ]; then
+    t_off=0; t_prev=0; t_busy=0; t_run=0; t_work=0; t_eng=0; t_away=0
+  fi
+  if [ "$t_size" -gt "$t_off" ]; then
+    t_len=$(( t_size - t_off ))
+    # Bytes of complete lines in the new chunk. A last line with no newline is
+    # still being written: leave it for the next refresh.
+    t_used=$(tail -c +$(( t_off + 1 )) "$transcript" | head -c "$t_len" | LC_ALL=C awk -v len="$t_len" '
+      { b += length($0) + 1; l = length($0) + 1 }
+      END { if (b > len) b -= l; print b + 0 }')
+    case "$t_used" in ''|*[!0-9]*) t_used=0 ;; esac
+    if [ "$t_used" -gt 0 ]; then
+      # jq, not a regex: tool results can carry nested "timestamp" keys.
+      # Each line becomes "<epoch ms> <S|E|O>": turn start, turn end, other.
+      t_scan=$(tail -c +$(( t_off + 1 )) "$transcript" | head -c "$t_used" | jq -rR '
+        fromjson? | objects
+        | select((.timestamp | type) == "string" and .isSidechain != true)
+        | (.timestamp[0:19] + "Z" | fromdateiso8601?) as $s
+        | ($s * 1000 + ((.timestamp[20:23] | tonumber?) // 0) | floor) as $ms
+        | (.message.content? | if type == "string" then .
+             elif type == "array" then (.[0].text? // "") else "" end) as $text
+        | (if .type == "user" and (.origin.kind? | type) == "string" then "S"
+           elif .type == "system" and .subtype == "turn_duration" then "E"
+           elif .type == "user" and ($text | type) == "string"
+                and ($text | startswith("[Request interrupted by user")) then "E"
+           else "O" end) as $k
+        | "\($ms) \($k)"' 2>/dev/null | awk -v prev="$t_prev" -v busy="$t_busy" -v run="$t_run" \
+          -v work="$t_work" -v eng="$t_eng" -v away="$t_away" '
+        {
+          ms = $1 + 0; k = $2
+          if (prev > 0 && ms > prev) {
+            g = ms - prev
+            if (busy) {
+              if (g > 900000) away += g; else work += g
+            } else {
+              e = 300000 - run; if (e < 0) e = 0; if (e > g) e = g
+              eng += e; away += g - e; run += g
+            }
+          }
+          if (ms > prev) prev = ms
+          if (k == "S") { busy = 1; run = 0 }
+          else if (k == "E") { busy = 0; run = 0 }
+        }
+        END { printf "%.0f %d %.0f %.0f %.0f %.0f\n", prev, busy, run, work, eng, away }')
+      read -r n_prev n_busy n_run n_work n_eng n_away <<EOF
+$t_scan
+EOF
+      case "${n_prev}x${n_busy}x${n_run}x${n_work}x${n_eng}x${n_away}" in
+        *[!0-9x]*|x*|*xx*|*x) ;;
+        *)
+          t_off=$(( t_off + t_used ))
+          t_prev="$n_prev"; t_busy="$n_busy"; t_run="$n_run"
+          t_work="$n_work"; t_eng="$n_eng"; t_away="$n_away"
+          echo "$t_off $t_prev $t_busy $t_run $t_work $t_eng $t_away" > "$TIME_FILE"
+          ;;
+      esac
+    fi
+  fi
+  time_str="⚙ $(format_dur $(( t_work / 1000 )))  👤 $(format_dur $(( t_eng / 1000 )))  💤 $(format_dur $(( t_away / 1000 )))"
+fi
+
 # ── Rate limits ──────────────────────────────────────────────────────────────
 five_pct=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage // empty')
 five_reset=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty')
@@ -331,15 +389,40 @@ fi
 # Segments, one per line, in display order. Empty ones are skipped.
 head_str="${health} ${model}${effort_label:+ ${effort_label}}"
 
-# First 8 chars of the session id: enough to tell sessions apart and to find
-# the transcript (~/.claude/projects/<project>/<session_id>.jsonl).
+# Session name first: it is the address other sessions message this one by
+# (SendMessage, ListAgents). The session id is not an address: a peer handed
+# an id gets "No agent named '<id>' is reachable". The
+# name comes from Claude Code's live-session registry,
+# ~/.claude/sessions/<pid>.json, which holds sessionId and name and follows
+# /rename. Then the first 8 chars of the session id, which find the
+# transcript (~/.claude/projects/<project>/<session_id>.jsonl).
+# The id sits in parentheses after the name, labelled "id", so it reads as
+# secondary: with the old "📨 name  🆔 id" layout, ids got handed to peers as
+# addresses, and none resolved. The name's two-character suffix is not taken
+# from the id, so a session can't be matched by suffix either.
 id_str=""
-if [ -n "$session_id" ]; then
-  id_str="🆔 $(printf '%.8s' "$session_id")"
-fi
+case "$session_id" in
+  ''|*[!0-9a-fA-F-]*) ;;
+  *)
+    session_name=""
+    for f in $(grep -l "$session_id" "$HOME/.claude/sessions/"*.json 2>/dev/null); do
+      session_name=$(jq -r --arg id "$session_id" 'select(.sessionId == $id) | .name // empty' "$f" 2>/dev/null)
+      [ -n "$session_name" ] && break
+    done
+    # A name is user-set: keep printable characters only, so it cannot carry
+    # terminal escape sequences into the status line.
+    session_name=$(printf '%s' "$session_name" | LC_ALL=C tr -cd '[:alnum:]._ -' | cut -c1-40)
+    short_id=$(printf '%.8s' "$session_id")
+    if [ -n "$session_name" ]; then
+      id_str="📨 ${session_name} (id ${short_id})"
+    else
+      id_str="🆔 ${short_id}"
+    fi
+    ;;
+esac
 
 segments=$(printf '%s\n' "$head_str" "$ctx_str" "$cache_str" "$daily_str" "$weekly_str" \
-  "⏱ ${duration_str}" "$branch_str" "$cost_str" "$id_str")
+  "$time_str" "$branch_str" "$cost_str" "$id_str")
 
 # Wrap to the terminal width: Claude Code passes COLUMNS. Unknown width falls
 # back to 100. Keep 2 columns spare for the status line's own padding.

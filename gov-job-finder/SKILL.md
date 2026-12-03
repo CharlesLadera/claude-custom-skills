@@ -109,8 +109,8 @@ How the portal actually works (so a run doesn't rediscover it):
 - **Per-job QS:** `inc/pdf.php?jobid=<id>` returns a (compressed) PDF of the vacancy's Qualification
   Standards — decode in-page (DecompressionStream) or download + Read it.
 - **Quirks (all real):**
-  - Region filter is a **substring** — "Region I" also matches "Region II"/"III"/"IV-A"….
-    Filter to the exact region client-side.
+  - Region filter is a **substring** — "Region I" also matches "Region II"/"III"/"IV-A"…, and
+    "Region X" matches "XI"/"XII". Filter to the exact region client-side.
   - Pulling more than ~100 rows at once → **HTTP 500**. Page it via per-keyword searches, not bulk.
   - The portal page **auto-redirects to `dict.gov.ph` after ~10–15s** — work in short bursts per fresh
     navigation.

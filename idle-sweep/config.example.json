@@ -1,0 +1,10 @@
+{
+  "dev_roots": [
+    "~/code"
+  ],
+  "keep": [],
+  "min_age_minutes": 30,
+  "session_stale_hours": 24,
+  "alert_cooldown_hours": 12,
+  "shared_roots": []
+}

@@ -56,11 +56,14 @@ For each match, read its `pr:` field and check the merge state:
 ```bash
 gh pr view <pr> --json state -q '.state'   # MERGED | OPEN | CLOSED
 ```
-- **MERGED** → set that task file's `ticket: merged` (or `done` if the tracker shows it shipped), bump `synced_at:`, and **offer worktree cleanup** — `finish-ticket` deferred it until merge, so this is the moment: `git worktree remove <worktreeDir>/<slug>` (offer, never auto-remove; skip if the worktree has uncommitted work).
+- **MERGED** → set that task file's `ticket: merged` (or `done` if the tracker shows it shipped), bump `synced_at:`, and **queue the worktree for cleanup** — `finish-ticket` deferred it until merge, so this is the moment. Skip one with a live session in it (start-ticket's **Sibling check**). Ask once for every queued worktree together; on a yes, run plain `git worktree remove <worktreeDir>/<slug>` (no `--force`; a refusal means uncommitted or untracked work, so report it). Keep the branch.
+- **CLOSED** (not merged) → ask before removing; the work may still be wanted.
 - **OPEN** → leave `in-review`.
 - If `gh` or `pr:` is unavailable, fall back to the tracker (the task file's `url`/`id`), else skip that one cleanly.
 
-Surface a one-line summary of anything that flipped (e.g. "ABC-42 / PR #123 merged → task file updated, offered worktree cleanup"). A task file with **no `ticket:` field** is still in implementation (pre-PR) — ignore it here; **finish-ticket** is what writes `ticket:` + `pr:` when it opens the PR, so pre-PR files legitimately lack them. This reconciliation operates on the task files under `$ROOT` — the current checkout, or the hub when `contextBranch` is set or local mode is on. In local mode, commit nothing. With `contextBranch`, commit every file it flipped to `contextBranch` in one commit (`docs(task): reconcile delivery status`), explicit paths only, and push — per start-ticket's **Context home** rule.
+Then sweep the worktrees no task file covers (`git worktree list`): one detached at a commit already in the base branch, or on a branch whose PR is MERGED, is a finished one-off: add it to the same cleanup question. List the rest in one line so the user sees what is still holding disk.
+
+Surface a one-line summary of anything that flipped (e.g. "ABC-42 / PR #123 merged → task file updated, worktree queued for cleanup"). A task file with **no `ticket:` field** is still in implementation (pre-PR) — ignore it here; **finish-ticket** is what writes `ticket:` + `pr:` when it opens the PR, so pre-PR files legitimately lack them. This reconciliation operates on the task files under `$ROOT` — the current checkout, or the hub when `contextBranch` is set or local mode is on. In local mode, commit nothing. With `contextBranch`, commit every file it flipped to `contextBranch` in one commit (`docs(task): reconcile delivery status`), explicit paths only, and push — per start-ticket's **Context home** rule.
 
 ### 3. Present the session list (list mode)
 Exclude `status: done` unless `all` was passed. Sort by `last_updated`, newest first:
@@ -109,6 +112,12 @@ For the chosen `<slug>`, Read `sessions/<slug>.md` and present its **latest** da
 > [Notes bullets]
 
 Skip any section the entry doesn't have — a day whose only entries came from `/side-note` has `#### + Side session [time]` blocks instead of the four ✅/🔄/🎯/📝 sections. Show those verbatim under a **Side sessions** heading.
+
+**Name the session after the slug.** Once a session is focused, by argument or by the user's pick, end the brief with this line, the slug filled in:
+
+> Name this tab: `/rename <slug>`
+
+Claude cannot rename the session itself. `/rename` is a built-in command, and the Skill tool cannot run it. The hook field `sessionTitle` works only at SessionStart, which is before the user picks a session. So the user runs the command. Print the slug verbatim, so the tab name matches the journal file name and `/end-of-day` finds the same thread. Skip the line in list mode and in legacy mode, because no session is focused there.
 
 Then ask: "Ready to pick up here, or has anything changed?"
 

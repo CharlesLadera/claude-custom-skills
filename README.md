@@ -22,7 +22,7 @@ Everything else here is a `SKILL.md` of instructions with no code and no test su
 | [Session journaling](#session-journaling) | Skills that capture and restore work context across sessions |
 | [Conversation capture](#conversation-capture) | Archive a whole conversation to a structured folder |
 | [Ticket workflow](#ticket-workflow-worktree-per-ticket) | A worktree-per-ticket development lifecycle, from kickoff to PR |
-| [Environment upkeep](#environment-upkeep) | Keep the Claude Code prompt lean — rank plugins by always-on token cost against real usage |
+| [Environment upkeep](#environment-upkeep) | Keep the Claude Code prompt lean — rank plugins by always-on token cost against real usage — and find Docker stacks and dev processes left running unused |
 | [Disk cleanup](#disk-cleanup) | Scan the whole machine for reclaimable storage and remove only what you approve, item by item |
 | [Email](#email) | Organize a Gmail mailbox into one label convention through the gws CLI, changing only what you approve |
 | [Notes](#notes) | Keep an Obsidian vault organized and its links intact — search, file, link, move, rename, lint |
@@ -65,13 +65,13 @@ A lifecycle for working multiple tickets in parallel, each in its own git worktr
 
 | Skill | Run from | Description |
 |---|---|---|
-| [`start-ticket`](./start-ticket/SKILL.md) | main checkout | Provision a worktree on a fresh branch, scaffold the ticket task file, set the tracker to In Progress |
+| [`start-ticket`](./start-ticket/SKILL.md) | main checkout | Check in with sibling sessions, provision a worktree on a fresh branch, scaffold the ticket task file, set the tracker to In Progress, then move the session into the worktree |
 | [`resume-ticket`](./resume-ticket/SKILL.md) | the worktree | Re-read the ticket file, recap done-vs-pending, launch the dev server |
-| [`finish-ticket`](./finish-ticket/SKILL.md) | the worktree | Build, review, open a PR to the base branch, optionally integrate into a test-bed branch, close out |
+| [`finish-ticket`](./finish-ticket/SKILL.md) | the worktree | Build, review, open a draft PR to the base branch, optionally integrate into a test-bed branch, close out |
 | [`ticket-status`](./ticket-status/SKILL.md) | anywhere | Dashboard of all worktrees — ticket, branch, PR, integration status, dev server, integration drift |
 | [`rebuild-integration`](./rebuild-integration/SKILL.md) | anywhere | Reset the integration branch to the base and re-merge the open ticket branches when it has drifted |
 
-The flow: `start-ticket` → work in the worktree (with `resume-ticket` to re-enter after a break) → `finish-ticket` → repeat. `ticket-status` gives an at-a-glance view of everything in flight, and says when the integration branch needs a `rebuild-integration`.
+The flow: `start-ticket` → work in the worktree (with `resume-ticket` to re-enter after a break) → `finish-ticket` → repeat. `start-ticket` moves the running session into the new worktree with Claude Code's `EnterWorktree` tool, so there is no second terminal to open; where that tool isn't available it prints the `cd` instead. Before creating anything it asks the other Claude sessions working in the same repo what they're on (`ListAgents` + `SendMessage`) and records who owns what in the task file, so two sessions don't edit the same area or deploy over each other. `ticket-status` gives an at-a-glance view of everything in flight, and says when the integration branch needs a `rebuild-integration`.
 
 ### Environment upkeep
 
@@ -84,6 +84,12 @@ Keeping the Claude Code environment itself lean, so context goes to your work in
 Every enabled plugin's skill descriptions and every MCP server's tool names ride in the system prompt on **every request**. `context-audit` joins per-plugin cost (`claude plugin details`) with real usage — both machine-wide counts and per-repo counts derived from session transcripts — and separates four verdicts: `keep`, `CUT` (dead everywhere), `SCOPE` (unused here but busy elsewhere, so a global disable would break another project), and `SHARED` (enabled in a committed `settings.json`, so cutting it would change teammates' setups).
 
 On the machine it was built for, it took the baseline from 51,590 to 6,495 tokens.
+
+| Skill | Description |
+|---|---|
+| [`idle-sweep`](./idle-sweep/SKILL.md) | Find idle Supabase and compose stacks, orphaned dev process trees, leftover containers, images, volumes and networks, and idle Homebrew services, then stop only what you approve (macOS) |
+
+Things keep running after the work that needed them is done: a local Supabase stack for a repo nobody has open, a dev server whose Claude session crashed, a database service from last month. `scripts/scan.py` decides what is idle from the Claude Code session registry and the processes running in each repo: a stack whose repo has no live session and no dev process is `idle`, a dev process tree whose parent exited is `orphan`. It runs only an allowlisted set of read-only commands, and `tests/test_safety.py` fails the suite if it, or the hook, gains a kill, a delete, a write or another way to run a process. Stopping happens only in `SKILL.md`, per item, after you approve it, and a named volume that holds data needs its own confirmation. An optional SessionStart hook runs the same scan and prints one line when something is idle.
 
 ### Disk cleanup
 
@@ -147,9 +153,9 @@ Runs on demand — "find gov jobs" or `/gov-job-finder`. Takes `region=` (asked 
 
 ## Statusline
 
-A custom Claude Code status line that surfaces model, effort level, context-window usage, daily/weekly rate limits with reset countdowns, session duration, git branch, and cost:
+A custom Claude Code status line that surfaces model, effort level, context-window usage, cache tokens, daily/weekly rate limits with reset countdowns, working / engaged / away time, git branch, cost, and the session's name (the address other sessions message it by) and ID:
 
-`🟢 Claude Sonnet 4.6 ● high  |  🧠 Context ▓▓░░░░ 32% (45,123 tokens)  |  Daily ▓░░░░░ 12% → 4h23m  |  ...`
+`🟢 Claude Sonnet 4.6 ● high  |  🧠 Context ●●○○○○ 32% (45,123 tokens)  |  Daily ●○○○○○ 12% → 4h23m  |  ...  |  ⚙ 9m  👤 3m  💤 2m  |  📨 my-app-d8 (id 1a2b3c4d)`
 
 See [`statusline/README.md`](./statusline/README.md) for setup instructions.
 
@@ -174,6 +180,7 @@ Or in one step inside a session (Claude Code 2.1.275+):
 |---|---|
 | `context-audit` | `context-audit` |
 | `disk-cleanup` | `disk-cleanup` |
+| `idle-sweep` | `idle-sweep` |
 | `gmail-organize` | `gmail-organize` |
 | `obsidian-vault` | `obsidian-vault` |
 | `dev-workflow` | `start-of-day`, `end-of-day`, `side-note`, `save-conversation`, `daily-report`, `start-ticket`, `resume-ticket`, `finish-ticket`, `ticket-status`, `rebuild-integration` |
@@ -209,13 +216,14 @@ To take just one skill, link only that directory:
 ln -sfn ~/claude-custom-skills/disk-cleanup ~/.claude/skills/disk-cleanup
 ```
 
-The skills in `dev-workflow` — the journaling trio, the ticket family, `save-conversation` and `daily-report` — read files the others write and follow `start-ticket`'s **Context home** rule, so link them together. `context-audit`, `disk-cleanup`, `gmail-organize`, `obsidian-vault`, `transcribe-video` and `gov-job-finder` stand alone.
+The skills in `dev-workflow` — the journaling trio, the ticket family, `save-conversation` and `daily-report` — read files the others write and follow `start-ticket`'s **Context home** rule, so link them together. `context-audit`, `disk-cleanup`, `idle-sweep`, `gmail-organize`, `obsidian-vault`, `transcribe-video` and `gov-job-finder` stand alone.
 
 ### Requirements
 
 | Skill | Needs on `PATH` |
 |---|---|
 | `context-audit` | `python3`, the `claude` CLI |
+| `idle-sweep` | macOS, `python3`. Docker and Homebrew are optional: the scan covers what is installed |
 | `disk-cleanup` | `python3` (`python` on Windows). macOS and Windows are vetted; Linux gets a small, conservative starter manifest. On Windows the skill runs approved package-manager commands only and hands every other removal to you |
 | `gmail-organize` | `python3`, `gws` (`npm install -g @googleworkspace/cli`, then `gws auth login`) |
 | `obsidian-vault` | `python3` (`python` on Windows), `git`. The vault must be the root of its own git repo: every approved batch is a local commit |
@@ -267,7 +275,8 @@ The ticket-workflow skills work in any repo. They detect sensible defaults and a
   "taskFilesDir": "docs/custom-agents/tasks",
   "project": "web",
   "devCommand": "pnpm dev",
-  "buildCommand": "pnpm build"
+  "buildCommand": "pnpm build",
+  "setupCommand": null
 }
 ```
 
@@ -277,12 +286,13 @@ Every skill looks for this file in the **main checkout** first, then the current
 - **baseBranch** — the PR target (e.g. `main`, `staging`, `develop`).
 - **integrationBranch** — optional personal test-bed branch that all in-flight work is merged into for combined testing; leave `null` to disable that step. It is disposable: never branch from it or commit to it directly, and `rebuild-integration` resets it when it drifts. With `contextBranch` set it must be a different branch and lives in its own worktree, `<worktreeDir>/<integrationBranch>`.
 - **contextBranch** / **contextRemote** — optional. When set (e.g. `"dev-yourname"`), all of `docs/custom-agents/` — journals, conversations, task files, standups, this config — lives only on that branch, in the main checkout. Every skill writes there and commits + pushes straight to it (explicit paths, `add -f`, no PR); nothing under `docs/custom-agents/` goes to the base branch or a feature branch. The main checkout must stay on this branch; the skills stop rather than switch it. Leave `null` for the default per-checkout behavior.
-  - **Local mode** — leave `contextBranch` `null` and gitignore `docs/custom-agents/` (or a parent like `docs/`). The folder then lives only in the main checkout and is never committed, pushed or PR'd. Use it for a public repo whose journals must stay private. There is no backup, so back the folder up yourself.
+  - **Local mode** — leave `contextBranch` `null` and gitignore `docs/custom-agents/` (or a parent like `docs/`). The folder then lives only in the main checkout and is never committed, pushed or PR'd. Use it for a public repo whose journals must stay private. There is no backup, so back the folder up yourself. In an Obsidian vault (the main checkout has `.obsidian/`), `end-of-day` runs local mode as **vault mode**: journal slugs start with `vault-` so they never clash with note names, and nothing is pushed or PR'd.
 - **tracker** — `linear`, `github`, `jira` (with `trackerSite` and `trackerProject`), or `none`.
 - **reviewSkills** — optional stack skills `finish-ticket` runs after `/code-review`, each only on the changed files it covers: `[{ "skill": "vercel-react-best-practices", "paths": ["web/**/*.tsx"] }]`. An entry can add `"imports": ["@tanstack/react-query"]` to match library code wherever it lives.
 - **branchPrefix** — optional namespace for branch names (e.g. `yourname/`).
 - **project** — the app/sub-project a ticket belongs to. It is a folder under `taskFilesDir`, so task files live at `<taskFilesDir>/<project>/<in-progress|complete>/<ticket-id>-<slug>.md`. Every ticket skill reads this key; leave it unset and each one guesses a different folder.
 - **devCommand** / **buildCommand** — for a monorepo these may be filter templates like `pnpm --filter <pkg> dev`.
+- **setupCommand** — optional command run inside each new worktree to make it runnable (link env files from the main checkout, install dependencies). `resume-ticket` runs it too, so it must be safe to re-run.
 
 ## Repo layout
 
@@ -302,7 +312,9 @@ claude-custom-skills/
 ├── rebuild-integration/
 ├── daily-report/         # standup prep from tickets + email
 ├── disk-cleanup/         # reclaimable-storage scan (+ scripts/, tests/)
+├── idle-sweep/           # idle Docker stacks and orphaned dev processes (+ scripts/, hooks/, tests/)
 ├── gmail-organize/       # Gmail label convention via gws (+ scripts/, apply/, tests/)
+├── obsidian-vault/       # link-safe Obsidian vault upkeep (+ lib/, scripts/, apply/, tests/)
 ├── context-audit/        # plugin/MCP token-cost audit (+ scripts/audit.py)
 ├── transcribe-video/     # local Whisper transcription
 ├── gov-job-finder/       # PH government job scraper (any region)
