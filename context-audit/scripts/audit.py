@@ -7,6 +7,13 @@ Joins three sources Claude Code exposes but never correlates:
   - ~/.claude.json `skillUsage`     -> invocation counts and last-used dates
 
 Output is a ranked table plus a cut list. Writes nothing; the caller decides.
+
+--per-repo answers a different question: what does the FIRST request of a
+session cost in each repo, all sources included (system prompt, tool schemas,
+MCP tool names, skill listings, CLAUDE.md files, SessionStart hooks)? It runs one
+headless `claude -p` per repo and reads the first request's token usage. No
+session transcript is saved, but each run does use plan quota and does run the
+repo's SessionStart hooks.
 """
 
 import argparse
@@ -315,13 +322,150 @@ def write_markdown(path, rows, cwd):
     return path
 
 
+PROBE_PROMPT = "Reply with exactly: ok"
+MEMORY_FILES = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md")
+IMPORT_LINE = re.compile(r"^@(\S+)\s*$", re.M)
+# Paths that are session scratch or worktrees of another repo, not repos in their own right.
+NOT_A_REPO = ("/.worktrees/", "/.claude/worktrees/", "/worktrees/", "/tmp/")
+
+
+def known_repos():
+    """Trusted git repos Claude Code has opened, from ~/.claude.json `projects`.
+
+    `claude -p` skips the workspace trust dialog, so probing a repo runs its
+    hooks and MCP servers. Only repos whose trust dialog was accepted are picked
+    by default; an untrusted one must be named on the command line.
+    """
+    try:
+        data = json.loads(CONFIG.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        sys.exit(f"could not read {CONFIG}: {e}")
+    repos, untrusted = [], []
+    for path, cfg in sorted((data.get("projects") or {}).items()):
+        if any(s in path + "/" for s in NOT_A_REPO):
+            continue
+        if not (Path(path) / ".git").exists():
+            continue
+        if (cfg or {}).get("hasTrustDialogAccepted") is True:
+            repos.append(path)
+        else:
+            untrusted.append(path)
+    if untrusted:
+        print(f"skipped {len(untrusted)} repo(s) never trusted in Claude Code (name one "
+              f"explicitly to probe it): {', '.join(Path(p).name for p in untrusted)}",
+              file=sys.stderr)
+    return repos
+
+
+def memory_bytes(repo):
+    """Bytes of the repo's own CLAUDE.md files plus their one-level @imports.
+
+    A rough guide to how much of a repo's cost it controls through its docs.
+    Deeper imports are not followed, so this can undercount.
+    """
+    total = 0
+    for name in MEMORY_FILES:
+        f = Path(repo) / name
+        if not f.is_file():
+            continue
+        try:
+            text = f.read_text(errors="ignore")
+        except OSError:
+            continue
+        total += len(text.encode())
+        for imp in IMPORT_LINE.findall(text):
+            target = (f.parent / Path(imp).expanduser()).resolve()
+            if target.is_file():
+                total += target.stat().st_size
+    return total
+
+
+def probe_repo(repo, timeout=300):
+    """One headless run in `repo`; return the first request's context size.
+
+    The first assistant message's usage is the first request: input plus cache
+    writes plus cache reads is the whole prompt. MCP servers still connecting
+    at that moment are not in it, so they are reported as `pending`.
+    """
+    row = {"repo": repo, "name": Path(repo).name, "tokens": None, "tools": None,
+           "mcp": None, "skills": None, "pending": [], "memory_bytes": memory_bytes(repo),
+           "error": None}
+    cmd = ["claude", "-p", PROBE_PROMPT, "--output-format", "stream-json", "--verbose",
+           "--no-session-persistence", "--max-turns", "1"]
+    try:
+        p = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, FileNotFoundError) as e:
+        row["error"] = str(e)
+        return row
+    for line in p.stdout.splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "system" and ev.get("subtype") == "init" and row["tools"] is None:
+            servers = ev.get("mcp_servers") or []
+            row["tools"] = len(ev.get("tools") or [])
+            row["mcp"] = len(servers)
+            row["skills"] = len(ev.get("skills") or [])
+            row["pending"] = [s.get("name") for s in servers if s.get("status") == "pending"]
+        elif ev.get("type") == "assistant" and row["tokens"] is None:
+            u = (ev.get("message") or {}).get("usage") or {}
+            row["tokens"] = (u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+                             + u.get("cache_read_input_tokens", 0))
+    if row["tokens"] is None:
+        lines = (p.stderr or p.stdout).strip().splitlines()
+        row["error"] = (lines[-1] if lines else "no assistant message")[:200]
+    return row
+
+
+def per_repo(args):
+    repos = [str(Path(r).resolve()) for r in args.repos] or known_repos()
+    if not repos:
+        sys.exit("no repos to measure")
+    print(f"measuring {len(repos)} repo(s), {args.jobs} at a time — uses plan quota, "
+          "runs each repo's SessionStart hooks, saves no transcript", file=sys.stderr)
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        rows = list(pool.map(probe_repo, repos))
+    ok = [r for r in rows if r["tokens"] is not None]
+    base = min((r["tokens"] for r in ok), default=0)
+    rows.sort(key=lambda r: -(r["tokens"] or 0))
+
+    if args.json:
+        print(json.dumps({"baseline": base, "repos": rows}, indent=2))
+        return
+
+    print(f"\nFIRST-REQUEST CONTEXT — {len(ok)} of {len(rows)} repo(s) measured, "
+          f"smallest {base:,} tok (the floor every repo pays)\n")
+    print(f"{'repo':32s} {'tokens':>8s} {'+floor':>8s} {'tools':>6s} {'mcp':>4s} "
+          f"{'skills':>6s} {'~md tok':>8s}  pending")
+    print("-" * 96)
+    for r in rows:
+        if r["tokens"] is None:
+            print(f"{r['name']:32s} {'ERROR':>8s}  {r['error']}")
+            continue
+        print(f"{r['name']:32s} {r['tokens']:8,d} {r['tokens'] - base:8,d} {r['tools']:6d} "
+              f"{r['mcp']:4d} {r['skills']:6d} {r['memory_bytes'] // 4:8,d}  "
+              f"{','.join(r['pending'])}")
+    print("\n  ~md tok = repo CLAUDE.md files plus one level of @imports, at ~4 bytes per token.")
+    print("  Repeat runs vary by 1-5k tok, up to ~9k where many MCP servers race to connect.")
+    print("  Compare runs, not single numbers. A repo with pending servers is a floor: their")
+    print("  tool names join the prompt only once they connect, as they do in a live session.")
+    if args.jobs > 1:
+        print("  Parallel runs leave more servers pending; use --jobs 1 for the truest numbers.")
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     ap.add_argument("--all", action="store_true", help="include disabled plugins")
     ap.add_argument("--skip-mcp", action="store_true", help="skip the MCP health probe")
     ap.add_argument("--write-md", nargs="?", const=str(Path.home() / ".claude" / "INSTALLED-TOOLING.md"),
                     metavar="PATH", help="write the full inventory to a markdown file")
+    ap.add_argument("--per-repo", nargs="*", dest="repos", metavar="REPO",
+                    help="measure each repo's first-request context with a headless "
+                         "`claude -p` (default: every git repo in ~/.claude.json projects)")
+    ap.add_argument("--jobs", type=int, default=1, metavar="N",
+                    help="--per-repo runs at a time (default 1; parallel leaves MCP servers pending)")
 
     t = ap.add_argument_group(
         "verdict thresholds",
@@ -336,6 +480,9 @@ def main():
     t.add_argument("--expensive-tok", type=int, default=EXPENSIVE_TOK, metavar="N",
                    help=f"cost at or above which weak usage stops justifying it (default {EXPENSIVE_TOK})")
     args = ap.parse_args()
+    if args.repos is not None:
+        per_repo(args)
+        return
     if args.write_md:
         args.all = True  # an inventory that omits disabled plugins defeats the point
 

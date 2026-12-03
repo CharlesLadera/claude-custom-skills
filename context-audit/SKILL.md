@@ -1,6 +1,6 @@
 ---
 name: context-audit
-description: Use when Claude Code feels bloated or slow, when the user asks about token usage, context cost, prompt size, or which plugins/MCP servers are worth keeping — and also when they ask to turn a specific plugin or MCP server back on, or what they have installed. Ranks every enabled plugin by always-on token cost against how much they actually use it, proposes a cut list, and applies it with no restart required. Also consult it before handling a third-party service manually — analytics, error tracking, issue trackers, chat, browser automation, databases: purpose-built tooling for it may be installed but disabled, and ~/.claude/INSTALLED-TOOLING.md lists everything available.
+description: "Use when Claude Code feels bloated or slow, when the user asks about token usage, context cost, prompt size, or which plugins/MCP servers are worth keeping — and also when they ask to turn a specific plugin or MCP server back on, or what they have installed. Ranks every enabled plugin by always-on token cost against how much they actually use it, proposes a cut list, and applies it with no restart required. Also consult it before handling a third-party service manually — analytics, error tracking, issue trackers, chat, browser automation, databases: purpose-built tooling for it may be installed but disabled, and ~/.claude/INSTALLED-TOOLING.md lists everything available."
 ---
 
 # Context Audit — What Your Prompt Costs, and What To Cut
@@ -61,6 +61,7 @@ python3 $AUDIT --skip-mcp   # plugins only, ~3s
 python3 $AUDIT --json       # machine-readable
 python3 $AUDIT --all        # include already-disabled plugins
 python3 $AUDIT --write-md   # write full inventory to ~/.claude/INSTALLED-TOOLING.md
+python3 $AUDIT --per-repo   # first-request context in every repo, see 1d
 ```
 
 ### 1b. Regenerate the inventory file
@@ -85,6 +86,29 @@ Four verdicts, three different actions. Do not collapse them.
 | `SHARED` | enabled in a git-tracked `.claude/settings.json` | **never auto-disable** — the file is committed, so you'd change teammates' setups. Offer the `settings.local.json` override instead. |
 
 The `uses` column is machine-wide and cannot say *where* a skill ran; `here` can. A plugin with high `uses` and zero `here` is in the wrong scope, not dead — that distinction is the difference between a safe cut and breaking another project.
+
+### 1d. Measure every repo's starting context
+
+The plugin table covers skill descriptions only. To see what a session actually starts with in each repo — system prompt, tool schemas, MCP tool names, skills, CLAUDE.md files, SessionStart hooks — use `--per-repo`:
+
+```bash
+python3 $AUDIT --per-repo                 # every trusted git repo in ~/.claude.json projects, one at a time
+python3 $AUDIT --per-repo <path> <path>   # only these repos
+python3 $AUDIT --per-repo --json          # machine-readable
+```
+
+It runs one headless `claude -p` per repo (`--no-session-persistence`, `--max-turns 1`) and reads the first request's token usage. About 20 seconds per repo. It uses plan quota, not money, on a claude.ai login. `claude -p` skips the trust dialog, so it runs each repo's SessionStart hooks and MCP servers: the default list takes only repos whose trust dialog was accepted, and an untrusted repo runs only when named explicitly.
+
+Read the output this way:
+
+- **`+floor`** is the cost over the smallest repo measured. The smallest repo is roughly what every session pays: global CLAUDE.md, global plugins, user-level MCP servers.
+- **`~md tok`** is the repo's own CLAUDE.md files plus one level of `@imports`. When it is large, trimming those docs is usually the biggest lever, and it needs no config change.
+- **`pending`** lists MCP servers still connecting at the first request. Their tool names are not counted, so that row is a floor. A live session adds them when they connect.
+- **Noise:** repeat runs differ by 1–5k tokens, up to ~9k in a repo with many MCP servers. Compare before and after a change with two runs each, not one.
+
+Keep `--jobs` at 1 (the default). Parallel runs leave more servers pending and read low.
+
+Headless numbers sit below a live session's: the interactive prompt has a few extra sections, and servers connect later in a session. Use `/context` in a fresh interactive session to see that gap for one repo.
 
 ### 2. Present, don't act
 
@@ -120,7 +144,7 @@ Global (affects every project):
 claude plugin disable posthog@claude-plugins-official
 ```
 
-Project-scoped opt-in — for a plugin that's off globally but wanted in one repo. Write `<repo>/.claude/settings.local.json` (local, not shared with teammates):
+Project-scoped opt-in — for a plugin that's off globally but wanted in one repo. Write `<repo>/.claude/settings.local.json` (local, not shared with teammates). Write the file rather than running `claude plugin enable -s local`: while the plugin is still on at user scope, that command answers "already enabled at local scope" and writes nothing, so the later user-scope disable turns it off everywhere.
 
 ```json
 { "enabledPlugins": { "posthog@claude-plugins-official": true } }
