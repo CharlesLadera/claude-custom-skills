@@ -1,6 +1,6 @@
 ---
 name: end-of-day
-description: Use when wrapping up a work session — captures a per-session journal keyed to the git branch (under docs/custom-agents/memory/sessions/) and lands it where the repo keeps context — on main via a tiny PR by default, or committed straight to the configured contextBranch (e.g. dev-yourname), or kept local and uncommitted when the folder is gitignored (in an Obsidian vault: `vault-` slugs, no push or PR) — so it's visible from any branch or worktree. Handles parallel sessions and worktrees without collisions. Each entry carries an explicit next-steps plan and a plain-words "For the daily report" block, because one later session aggregates every journal into the daily report and standup.
+description: Use when wrapping up a work session ("end of day", "wrap up", /end-of-day). Writes the per-session journal under docs/custom-agents/memory/sessions/, with next steps and a "For the daily report" block, and lands it where the repo keeps context.
 ---
 
 # End of Day Wrap-Up
