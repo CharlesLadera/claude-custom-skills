@@ -1,6 +1,6 @@
 ---
 name: gmail-organize
-description: Use when the user wants to organize, sort, label, or clean up a Gmail mailbox — phrases like "organize my gmail", "sort my inbox", "clean up my email", "set up gmail labels", "fix my labels", "inbox zero", or "/gmail-organize". Works through the gws CLI, not the Gmail connector, so it acts on whichever Google account gws is signed in as. The first run migrates existing labels into one convention, sorts the backlog, and installs Gmail filters; later runs sort what the filters missed. Changes nothing without per-batch approval and never permanently deletes mail. Do NOT use for sending or replying to email, or for standup summaries (see daily-report).
+description: Use when organizing, labeling or cleaning up a Gmail mailbox ("organize my gmail", "sort my inbox", "inbox zero", /gmail-organize). Works through the gws CLI, asks before each batch and never deletes mail. Not for sending or replying to email.
 ---
 
 # Gmail Organize

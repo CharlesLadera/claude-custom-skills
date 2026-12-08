@@ -1,6 +1,6 @@
 ---
 name: context-audit
-description: "Use when Claude Code feels bloated or slow, when the user asks about token usage, context cost, prompt size, or which plugins/MCP servers are worth keeping — and also when they ask to turn a specific plugin or MCP server back on, or what they have installed. Ranks every enabled plugin by always-on token cost against how much they actually use it, proposes a cut list, and applies it with no restart required. Also consult it before handling a third-party service manually — analytics, error tracking, issue trackers, chat, browser automation, databases: purpose-built tooling for it may be installed but disabled, and ~/.claude/INSTALLED-TOOLING.md lists everything available."
+description: Use when the user asks about context or token cost, prompt size, which plugins or MCP servers to keep, or to turn one back on. Before handling a third-party service manually, grep ~/.claude/INSTALLED-TOOLING.md, because tooling for it may be installed but disabled.
 ---
 
 # Context Audit — What Your Prompt Costs, and What To Cut
